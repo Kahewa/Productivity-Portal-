@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import ProfilePhoto from './ProfilePhoto';
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -513,10 +514,9 @@ export default function BrainCustomizerModal({
                   {/* Avatar Preview */}
                   <div className="relative group shrink-0">
                     <div className="w-28 h-28 rounded-3xl overflow-hidden shadow-md border-2 border-pink-200 bg-slate-100 flex items-center justify-center">
-                      <img
+                      <ProfilePhoto
                         src={config.photoUrl}
                         alt="Profile Preview"
-                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     </div>

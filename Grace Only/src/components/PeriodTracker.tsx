@@ -6,20 +6,18 @@
 import React, { useState, useMemo } from 'react';
 import { 
   format, 
-  addDays, 
   startOfMonth, 
   endOfMonth, 
   eachDayOfInterval, 
-  isSameDay, 
   isToday, 
   startOfToday,
   differenceInDays,
-  parseISO,
-  isWithinInterval
+  parseISO
 } from 'date-fns';
 import { ChevronLeft, ChevronRight, Droplets, Info, Sparkles, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { ThemeColor } from '../types';
+import { getCyclePhase, getNextCycleStart } from '../utils/cycle';
 import { THEMES, DEFAULT_THEME } from '../theme';
 
 // Same phase colours as the dashboard cycle card
@@ -54,28 +52,6 @@ export default function PeriodTracker({
     return eachDayOfInterval({ start, end });
   }, [currentMonth]);
 
-  const getDayPhase = (date: Date) => {
-    if (!startDate) return 'normal';
-    
-    try {
-      const start = parseISO(startDate);
-      const end = endDate ? parseISO(endDate) : null;
-      const periodDuration = end ? Math.max(1, differenceInDays(end, start) + 1) : 5;
-      const diff = differenceInDays(date, start);
-      const cycleDay = ((diff % 28) + 28) % 28;
-
-      if (end && isWithinInterval(date, { start, end })) return 'period';
-      if (!end && isSameDay(date, start)) return 'period';
-      if (cycleDay < periodDuration) return 'period';
-      if (cycleDay < 12) return 'follicular';
-      if (cycleDay < 16) return 'ovulation';
-      if (cycleDay < 28) return 'luteal';
-      return 'normal';
-    } catch {
-      return 'normal';
-    }
-  };
-
   const handleDayClick = (date: Date) => {
     const dateStr = date.toISOString();
     if (!startDate || (startDate && endDate)) {
@@ -89,21 +65,10 @@ export default function PeriodTracker({
     }
   };
 
-  const nextPeriodPrediction = useMemo(() => {
-    if (!startDate) return null;
-    try {
-      const start = parseISO(startDate);
-      const diff = differenceInDays(today, start);
-      const cyclesPassed = Math.floor(diff / 28) + 1;
-      return addDays(start, cyclesPassed * 28);
-    } catch {
-      return null;
-    }
-  }, [startDate, today]);
-
-  const currentPhaseName = getDayPhase(today);
-  const currentPhase = PHASES[currentPhaseName] || PHASES.normal;
-  const cycleDay = startDate ? ((differenceInDays(today, parseISO(startDate)) % 28) + 28) % 28 + 1 : null;
+  const nextPeriodPrediction = getNextCycleStart(today, startDate);
+  const cycle = getCyclePhase(today, startDate, endDate);
+  const currentPhase = PHASES[cycle?.phase || 'normal'];
+  const cycleDay = cycle?.cycleDay;
 
   return (
     <div className="h-full w-full overflow-y-auto">
@@ -200,7 +165,7 @@ export default function PeriodTracker({
             ))}
 
             {days.map((d) => {
-              const phase = getDayPhase(d);
+              const phase = getCyclePhase(d, startDate, endDate)?.phase || 'normal';
               const isCurrentDay = isToday(d);
               const meta = PHASES[phase] || PHASES.normal;
               const style = phase === 'normal' ? 'bg-white/55 hover:bg-white/80 text-slate-700' : meta.cell;

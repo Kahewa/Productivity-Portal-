@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { differenceInCalendarDays, format, parseISO } from 'date-fns';
+import { differenceInCalendarDays, format, isValid, parseISO } from 'date-fns';
 import { Project, ProjectStatus } from '../types';
 
 export type Urgency = 'overdue' | 'today' | 'soon' | 'upcoming' | 'none';
@@ -40,7 +40,7 @@ export function nearestDeadline(project: Project): string | null {
   const dates = [
     ...(project.dueDate ? [project.dueDate] : []),
     ...project.tasks.filter((t) => t.status !== 'complete' && t.dueDate).map((t) => t.dueDate as string)
-  ].sort();
+  ].filter((date) => isValid(parseISO(date))).sort();
   return dates[0] || null;
 }
 
@@ -63,11 +63,8 @@ export const URGENCY_META: Record<Urgency, { chip: string; rank: number }> = {
 /** Days until due (negative = overdue). Null when there is no date. */
 export function daysUntil(dueDate: string | null, today: Date): number | null {
   if (!dueDate) return null;
-  try {
-    return differenceInCalendarDays(parseISO(dueDate), today);
-  } catch {
-    return null;
-  }
+  const days = differenceInCalendarDays(parseISO(dueDate), today);
+  return Number.isFinite(days) ? days : null;
 }
 
 export function getUrgency(dueDate: string | null, today: Date, done = false): Urgency {

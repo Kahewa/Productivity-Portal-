@@ -5,7 +5,13 @@
 
 import { ProfileConfig } from '../types/brainConfig';
 
-export const DEFAULT_PHOTO_HEAD = '/src/assets/images/grace_photo_head_1791402567931.jpg';
+const PHOTO_FILENAME = 'grace_photo_head_1791402567931.jpg';
+export const DEFAULT_PHOTO_HEAD = `${import.meta.env.BASE_URL}images/${PHOTO_FILENAME}`;
+
+export function resolveProfilePhoto(url?: string): string {
+  const source = url?.trim();
+  return !source || source === `/src/assets/images/${PHOTO_FILENAME}` ? DEFAULT_PHOTO_HEAD : source;
+}
 
 export const DEFAULT_BRAIN_CONFIG: ProfileConfig = {
   photoUrl: DEFAULT_PHOTO_HEAD,

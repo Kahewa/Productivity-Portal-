@@ -21,6 +21,7 @@ export interface Task {
   id: string;
   name: string;
   completed: boolean;
+  completedAt?: string | null; // ISO string, set when marked complete
 }
 
 export interface DayData {
@@ -60,6 +61,15 @@ export interface UserData {
   weeklySchedule: Record<DayOfWeek, DayData>;
   lastResetDate: string; // ISO string
   projects?: Project[]; // not reset weekly
+  links?: LinkCard[]; // Data Bank cards
+  history?: WeekRecord[]; // completed-only snapshots, appended at each weekly reset
+}
+
+/** Completed-only record of one week, captured before the Sunday reset wipes it. */
+export interface WeekRecord {
+  weekStart: string; // yyyy-MM-dd (Sunday)
+  tasks: { name: string; day: DayOfWeek; completedAt?: string | null }[];
+  habits: { name: string; days: DayOfWeek[] }[];
 }
 
 export interface PeriodData {
@@ -69,3 +79,11 @@ export interface PeriodData {
 }
 
 export type ThemeColor = 'blush' | 'lavender' | 'rose' | 'ocean' | 'emerald' | 'amber' | 'indigo';
+
+export interface LinkCard {
+  id: string;
+  title: string;
+  url: string;
+  color: string; // hex
+  icon: string; // lucide icon name, see DataBank ICONS
+}

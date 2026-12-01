@@ -3,10 +3,19 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc as rawSetDoc, onSnapshot, DocumentReference } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, isFirebaseConfigured } from '../firebase';
 import { UserData, PeriodData, Activity, ThemeColor } from '../types';
 import { ProfileConfig } from '../types/brainConfig';
+
+/** Firestore rejects `undefined` anywhere in a document; strip it from every write. */
+function clean<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function setDoc(ref: DocumentReference, data: object) {
+  return rawSetDoc(ref, clean(data));
+}
 
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
 
@@ -106,12 +115,15 @@ export async function saveUserDataToFirebase(data: UserData): Promise<void> {
   if (!isFirebaseConfigured || !db) return;
   setSyncState('syncing', 'Saving planner to cloud...');
   try {
-    await setDoc(doc(db, 'trackers', 'grace'), {
+    const payload = {
       habits: data.habits || [],
       weeklySchedule: data.weeklySchedule || {},
       lastResetDate: data.lastResetDate || new Date().toISOString(),
       projects: data.projects || [],
-    });
+      links: data.links || [],
+      history: data.history || [],
+    };
+    await setDoc(doc(db, 'trackers', 'grace'), payload);
     setSyncState('synced', 'Saved to Firebase');
   } catch (err) {
     setSyncState('error', 'Failed saving to cloud');
@@ -189,4 +201,37 @@ export async function saveThemeToFirebase(theme: ThemeColor): Promise<void> {
     setSyncState('error', 'Failed saving to cloud');
     handleFirestoreError(err, OperationType.WRITE, 'trackers/theme');
   }
+}
+
+/**
+ * Live listeners: when any browser saves, every other open browser receives the change.
+ * Snapshots of this tab's own unsent writes are skipped so local edits are never reverted.
+ */
+export function subscribeToFirebase(handlers: {
+  onUserData?: (data: UserData) => void;
+  onPeriodData?: (data: PeriodData) => void;
+  onActivities?: (activities: Activity[]) => void;
+  onBrainConfig?: (config: ProfileConfig) => void;
+  onTheme?: (theme: ThemeColor) => void;
+}): () => void {
+  if (!isFirebaseConfigured || !db) return () => {};
+  const watch = (id: string, fn: (data: Record<string, unknown>) => void) =>
+    onSnapshot(
+      doc(db!, 'trackers', id),
+      { includeMetadataChanges: true },
+      (snap) => {
+        if (snap.metadata.fromCache || snap.metadata.hasPendingWrites || !snap.exists()) return;
+        fn(snap.data());
+      },
+      (err) => console.warn(`Live sync paused for trackers/${id}:`, err)
+    );
+
+  const unsubs = [
+    watch('grace', (d) => handlers.onUserData?.(d as unknown as UserData)),
+    watch('period', (d) => handlers.onPeriodData?.(d as unknown as PeriodData)),
+    watch('activities', (d) => Array.isArray(d.activities) && handlers.onActivities?.(d.activities as Activity[])),
+    watch('brainConfig', (d) => handlers.onBrainConfig?.(d as unknown as ProfileConfig)),
+    watch('theme', (d) => typeof d.theme === 'string' && handlers.onTheme?.(d.theme as ThemeColor)),
+  ];
+  return () => unsubs.forEach((u) => u());
 }

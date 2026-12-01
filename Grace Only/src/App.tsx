@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import ProfilePhoto from './components/ProfilePhoto';
 import * as React from 'react';
-import { useState, useEffect, ErrorInfo, ReactNode } from 'react';
-import { startOfWeek, isSameDay, parseISO, format, startOfToday, differenceInDays } from 'date-fns';
+import { useState, useEffect, useRef, ErrorInfo, ReactNode } from 'react';
+import { startOfWeek, isBefore, parseISO, startOfToday } from 'date-fns';
 import { 
   LayoutDashboard, 
   CheckSquare, 
@@ -16,7 +17,9 @@ import {
   ShieldCheck,
   Palette,
   Sliders,
-  FolderKanban
+  FolderKanban,
+  BarChart3,
+  Library
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import TaskTracker from './components/TaskTracker';
@@ -26,6 +29,9 @@ import ProjectTracker from './components/ProjectTracker';
 import LoginLanding from './components/LoginLanding';
 import ThemeModal from './components/ThemeModal';
 import Dashboard, { SyncBadge, PageId } from './components/Dashboard';
+import Report from './components/Report';
+import DataBank from './components/DataBank';
+import { snapshotWeek } from './utils/report';
 import BrainCustomizerModal from './components/BrainCustomizerModal';
 import { getBrainConfig, applyRemoteBrainConfig } from './services/brainConfigStorage';
 import { 
@@ -34,6 +40,7 @@ import {
   savePeriodDataToFirebase, 
   saveActivitiesToFirebase, 
   saveBrainConfigToFirebase,
+  subscribeToFirebase,
   saveThemeToFirebase,
   subscribeSyncStatus, 
   SyncStatus 
@@ -116,7 +123,9 @@ const NAV_ITEMS: { id: PageId; label: string; short: string; icon: typeof Layout
   { id: 'planner', label: 'Habits & Schedule', short: 'Habits', icon: CheckSquare },
   { id: 'projects', label: 'Projects', short: 'Projects', icon: FolderKanban },
   { id: 'calendar', label: 'Events', short: 'Events', icon: CalendarIcon },
-  { id: 'period', label: 'Cycle Tracker', short: 'Cycle', icon: Droplets }
+  { id: 'period', label: 'Cycle Tracker', short: 'Cycle', icon: Droplets },
+  { id: 'bank', label: 'Data Bank', short: 'Bank', icon: Library },
+  { id: 'report', label: 'Reports', short: 'Report', icon: BarChart3 }
 ];
 
 function SidebarButton({
@@ -191,14 +200,7 @@ export function App() {
   });
 
   // Reactive profile photo (defaults to realistic studio headshot, or user's uploaded cutout)
-  const [avatarSrc, setAvatarSrc] = useState<string>(() => {
-    try {
-      const cfg = getBrainConfig();
-      return cfg.photoUrl || localStorage.getItem('grace_custom_avatar_cutout') || '/src/assets/images/grace_photo_head_1791402567931.jpg';
-    } catch {
-      return '/src/assets/images/grace_photo_head_1791402567931.jpg';
-    }
-  });
+  const [avatarSrc, setAvatarSrc] = useState(() => getBrainConfig().photoUrl);
 
   useEffect(() => {
     const handleAvatarUpdate = (e: Event) => {
@@ -237,34 +239,40 @@ export function App() {
       },
     }));
 
+    const snapshot = snapshotWeek(data);
+    const history = (data.history || []).filter((w) => w.weekStart !== snapshot.weekStart);
+
     return {
       ...data,
+      history: [...history, snapshot],
       weeklySchedule: newSchedule,
       habits: newHabits,
       lastResetDate: startOfToday().toISOString(),
     };
   };
 
+  const [cloudLoaded, setCloudLoaded] = useState(false);
+  const unsyncedPlanner = useRef<UserData | null>(null);
+
   // Reset Monitor
   useEffect(() => {
-    if (!userData.lastResetDate) return;
+    if (!cloudLoaded || !userData.lastResetDate) return;
 
     const checkReset = () => {
-      const today = startOfToday();
-      const lastReset = parseISO(userData.lastResetDate);
-      const isSunday = format(today, 'EEE') === 'Sun';
-      const alreadyResetToday = isSameDay(today, lastReset);
-      const daysSinceLastReset = differenceInDays(today, lastReset);
-
-      if ((isSunday && !alreadyResetToday) || daysSinceLastReset >= 7) {
+      const weekStart = startOfWeek(startOfToday());
+      if (isBefore(parseISO(userData.lastResetDate), weekStart)) {
         handleUpdateUserData(getResetData(userData));
       }
     };
 
     checkReset();
-    const interval = setInterval(checkReset, 1000 * 60 * 60);
-    return () => clearInterval(interval);
-  }, [userData.lastResetDate]);
+    const interval = window.setInterval(checkReset, 60_000);
+    window.addEventListener('focus', checkReset);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', checkReset);
+    };
+  }, [cloudLoaded, userData]);
 
   // Cloud Sync Status Tracking
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
@@ -284,8 +292,17 @@ export function App() {
         if (!isMounted || !remote) return;
 
         if (remote.userData) {
-          setUserData(remote.userData);
-          localStorage.setItem('grace_tracker_data', JSON.stringify(remote.userData));
+          // Data saved locally before these fields synced must not be wiped by the older cloud copy.
+          const merged: UserData = {
+            ...remote.userData,
+            links: remote.userData.links ?? userData.links,
+            history: remote.userData.history ?? userData.history,
+          };
+          setUserData(merged);
+          localStorage.setItem('grace_tracker_data', JSON.stringify(merged));
+          if ((!remote.userData.links && userData.links?.length) || (!remote.userData.history && userData.history?.length)) {
+            saveUserDataToFirebase(merged).catch(() => {});
+          }
         } else {
           // Seed cloud with initial user data
           saveUserDataToFirebase(userData).catch(() => {});
@@ -320,6 +337,8 @@ export function App() {
         }
       } catch (err) {
         console.warn('Initial cloud sync notice:', err);
+      } finally {
+        if (isMounted) setCloudLoaded(true);
       }
     };
 
@@ -327,10 +346,42 @@ export function App() {
     return () => { isMounted = false; };
   }, []);
 
+  // Live sync: apply changes saved from any other browser while this one is open.
+  useEffect(() => {
+    if (!cloudLoaded) return;
+    return subscribeToFirebase({
+      onUserData: (data) => {
+        if (unsyncedPlanner.current) return;
+        setUserData(data);
+        localStorage.setItem('grace_tracker_data', JSON.stringify(data));
+      },
+      onPeriodData: (data) => {
+        setPeriodData(data);
+        localStorage.setItem('tracker_period', JSON.stringify(data));
+      },
+      onActivities: (list) => {
+        setActivities(list);
+        localStorage.setItem('tracker_activities', JSON.stringify(list));
+      },
+      onBrainConfig: (config) => {
+        const applied = applyRemoteBrainConfig(config);
+        if (applied.photoUrl) setAvatarSrc(applied.photoUrl);
+      },
+      onTheme: (t) => {
+        if (!THEMES[t]) return;
+        setTheme(t);
+        localStorage.setItem('grace_app_theme', t);
+      },
+    });
+  }, [cloudLoaded]);
+
   const handleUpdateUserData = (newData: UserData) => {
     setUserData(newData);
     localStorage.setItem('grace_tracker_data', JSON.stringify(newData));
-    saveUserDataToFirebase(newData).catch((err) => console.warn('Cloud sync deferred:', err));
+    unsyncedPlanner.current = newData;
+    saveUserDataToFirebase(newData).then(() => {
+      if (unsyncedPlanner.current === newData) unsyncedPlanner.current = null;
+    }).catch((err) => console.warn('Cloud sync deferred:', err));
   };
 
   const handleUpdatePeriod = (start: string | null, end: string | null) => {
@@ -371,6 +422,16 @@ export function App() {
     );
   }
 
+  if (!cloudLoaded) {
+    return (
+      <div className="ambient-bg grid h-[100dvh] place-items-center font-display">
+        <p role="status" className="glass rounded-2xl px-5 py-4 text-sm font-semibold text-slate-700">
+          Loading planner…
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div
       className="ambient-bg h-[100dvh] w-screen flex overflow-hidden md:p-4 font-display"
@@ -381,10 +442,9 @@ export function App() {
         {/* Sidebar - Desktop */}
         <aside className="hidden md:flex w-60 shrink-0 flex-col gap-1 px-4 py-6 border-r border-white/70 bg-white/30 overflow-y-auto">
           <div className="flex items-center gap-2.5 px-2 mb-7">
-            <img
+            <ProfilePhoto
               src={avatarSrc}
               alt="Grace"
-              referrerPolicy="no-referrer"
               className="w-9 h-9 rounded-full object-cover bg-white border border-white shadow-sm"
             />
             <div className="min-w-0">
@@ -485,11 +545,8 @@ export function App() {
                 className="absolute inset-x-0 top-0 bottom-[68px] md:bottom-0"
               >
                 <TaskTracker
-                  name="Grace"
                   data={userData}
                   onUpdate={handleUpdateUserData}
-                  activities={activities}
-                  onActivityClick={handleActivityClick}
                   theme={theme}
                 />
               </motion.div>
@@ -548,6 +605,30 @@ export function App() {
                   onUpdate={handleUpdatePeriod}
                   theme={theme}
                 />
+              </motion.div>
+            )}
+            {activePage === 'report' && (
+              <motion.div
+                key="report"
+                initial={{ opacity: 0, scale: 0.99 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 1.01 }}
+                transition={{ duration: 0.15 }}
+                className="absolute inset-x-0 top-0 bottom-[68px] md:bottom-0"
+              >
+                <Report data={userData} theme={theme} />
+              </motion.div>
+            )}
+            {activePage === 'bank' && (
+              <motion.div
+                key="bank"
+                initial={{ opacity: 0, scale: 0.99 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 1.01 }}
+                transition={{ duration: 0.15 }}
+                className="absolute inset-x-0 top-0 bottom-[68px] md:bottom-0"
+              >
+                <DataBank data={userData} onUpdate={handleUpdateUserData} />
               </motion.div>
             )}
           </AnimatePresence>

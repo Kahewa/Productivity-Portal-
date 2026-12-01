@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import ProfilePhoto from './ProfilePhoto';
 import * as React from 'react';
 import { useState, useMemo, useRef, useEffect } from 'react';
-import { isSameDay, parseISO, format, startOfToday, startOfWeek, endOfWeek, differenceInDays, isWithinInterval } from 'date-fns';
+import { format, startOfDay } from 'date-fns';
 import {
   Plus,
   Clock,
@@ -26,11 +27,14 @@ import {
 } from 'lucide-react';
 import { SyncStatus } from '../services/firebaseSyncService';
 import { UserData, PeriodData, DayOfWeek, Task, ThemeColor, ProjectStatus } from '../types';
+import { getCyclePhase } from '../utils/cycle';
+import { toggleTaskCompletion } from '../utils/tasks';
+import { buildReport } from '../utils/report';
 import { buildHealthReport, HealthStatus } from '../utils/accountability';
 import { projectProgress, projectHealth, nearestDeadline, getUrgency, dueLabel, URGENCY_META, STATUS_META } from '../utils/projects';
 import { THEMES } from '../theme';
 
-export type PageId = 'dashboard' | 'planner' | 'projects' | 'calendar' | 'period';
+export type PageId = 'dashboard' | 'planner' | 'projects' | 'calendar' | 'period' | 'report' | 'bank';
 
 const DAYS: DayOfWeek[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -250,19 +254,33 @@ const PHASE_COLORS: Record<string, { from: string; to: string; label: string; no
 };
 
 const HEALTH_STYLES: Record<HealthStatus, { card: string; bar: string; icon: React.ReactNode; tone: string; label: string }> = {
-  on_track: {
+  unscored: {
+    card: 'bg-slate-50/85 border-slate-200',
+    bar: '',
+    icon: <ShieldCheck size={20} className="text-slate-500" />,
+    tone: 'text-slate-600',
+    label: 'No score yet'
+  },
+  complete: {
     card: 'bg-emerald-50/85 border-emerald-200',
     bar: 'bg-emerald-500',
     icon: <ShieldCheck size={20} className="text-emerald-600" />,
     tone: 'text-emerald-700',
-    label: 'On track'
+    label: 'Complete'
+  },
+  in_progress: {
+    card: 'bg-slate-50/85 border-slate-200',
+    bar: 'bg-[var(--accent)]',
+    icon: <ShieldCheck size={20} className="text-slate-600" />,
+    tone: 'text-slate-600',
+    label: 'In progress'
   },
   slipping: {
     card: 'bg-amber-50/85 border-amber-200',
     bar: 'bg-amber-500',
     icon: <AlertTriangle size={20} className="text-amber-600" />,
     tone: 'text-amber-700',
-    label: 'Slipping'
+    label: 'Due soon'
   },
   unattended: {
     card: 'health-alert border-rose-300',
@@ -273,13 +291,12 @@ const HEALTH_STYLES: Record<HealthStatus, { card: string; bar: string; icon: Rea
   }
 };
 
-function AccountabilityCard({ userData, scope, className = '' }: { userData: UserData; scope: 'today' | 'week'; className?: string }) {
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 60 * 1000);
-    return () => clearInterval(id);
-  }, []);
-
+function AccountabilityCard({ userData, scope, now, className = '' }: {
+  userData: UserData;
+  scope: 'today' | 'week';
+  now: Date;
+  className?: string;
+}) {
   const report = useMemo(() => buildHealthReport(userData, scope, now), [userData, scope, now]);
   const style = HEALTH_STYLES[report.status];
   const areaBar = (score: number) => (score >= 80 ? 'bg-emerald-500' : score >= 50 ? 'bg-amber-500' : 'bg-rose-500');
@@ -299,29 +316,41 @@ function AccountabilityCard({ userData, scope, className = '' }: { userData: Use
           </div>
         </div>
         <div className="text-right shrink-0">
-          <p className="text-2xl font-bold text-slate-900 leading-none">{report.score}%</p>
+          <p className="text-2xl font-bold text-slate-900 leading-none">{report.score === null ? '—' : `${report.score}%`}</p>
           <p className={`text-[10px] font-semibold mt-1 ${style.tone}`}>{style.label}</p>
         </div>
       </div>
 
       <div>
         <div className="flex justify-between text-[10px] font-semibold text-slate-500 mb-1.5">
-          <span>Productivity health</span>
-          <span>Tasks · Habits · Projects</span>
+          <span>Overall completion</span>
+          <span>{report.itemCount} {report.itemCount === 1 ? 'item' : 'items'}</span>
         </div>
-        <div className="h-2.5 rounded-full bg-white/80 overflow-hidden">
-          <div className={`h-full rounded-full transition-all duration-700 ${style.bar}`} style={{ width: `${report.score}%` }} />
+        <div
+          className="h-2.5 rounded-full bg-white/80 overflow-hidden"
+          role={report.score === null ? undefined : 'meter'}
+          aria-label="Overall completion"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={report.score ?? undefined}
+        >
+          {report.score !== null && (
+            <div className={`h-full rounded-full transition-all duration-700 motion-reduce:transition-none ${style.bar}`} style={{ width: `${report.score}%` }} />
+          )}
         </div>
       </div>
 
       <ul className="space-y-2">
         {report.areas.map((a) => (
-          <li key={a.key} className="flex items-center gap-3">
-            <span className="w-16 text-[11px] font-semibold text-slate-700 shrink-0">{a.label}</span>
-            <span className="w-14 h-1.5 rounded-full bg-white/80 overflow-hidden shrink-0">
-              {a.score !== null && <span className={`block h-full rounded-full ${areaBar(a.score)}`} style={{ width: `${a.score}%` }} />}
+          <li key={a.key} className="grid grid-cols-[4rem_4.5rem_minmax(0,1fr)] items-start gap-2 text-[11px]">
+            <span className="font-semibold text-slate-700">{a.label}</span>
+            <span className="flex items-center gap-1 text-slate-600 tabular-nums">
+              <span aria-hidden="true" className="flex-1 h-1.5 rounded-full bg-white/80 overflow-hidden">
+                {a.score !== null && <span className={`block h-full rounded-full ${areaBar(a.score)}`} style={{ width: `${a.score}%` }} />}
+              </span>
+              <span>{a.score === null ? '—' : `${a.score}%`}</span>
             </span>
-            <span className="text-[11px] text-slate-600 truncate" title={a.message}>{a.message}</span>
+            <span className="text-slate-600 break-words">{a.message}</span>
           </li>
         ))}
       </ul>
@@ -353,10 +382,22 @@ export default function Dashboard({
 }: DashboardProps) {
   const [scope, setScope] = useState<'today' | 'week'>('today');
   const [quickText, setQuickText] = useState('');
-  const today = startOfToday();
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const refreshClock = () => setNow(new Date());
+    const id = window.setInterval(refreshClock, 60_000);
+    window.addEventListener('focus', refreshClock);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('focus', refreshClock);
+    };
+  }, []);
+
+  const today = startOfDay(now);
   const dayName = format(today, 'EEE') as DayOfWeek;
   const todayIndex = DAYS.indexOf(dayName);
-  const [quickDay, setQuickDay] = useState<DayOfWeek>(dayName);
+  const [selectedQuickDay, setQuickDay] = useState<DayOfWeek | null>(null);
+  const quickDay = selectedQuickDay ?? dayName;
   const themeDef = THEMES[theme] || THEMES.blush;
   const { accent, accentAlt } = themeDef;
 
@@ -369,11 +410,6 @@ export default function Dashboard({
     () => DAYS.map((d) => habits.filter((h) => h.completed && h.completed[d]).length),
     [habits]
   );
-  const tasksDonePerDay = useMemo(
-    () => DAYS.map((d) => (schedule[d]?.tasks || []).filter((t) => t.completed).length),
-    [schedule]
-  );
-
   // Week view lists every day that has time blocks; today view only today
   const timetableDays = DAYS.filter((d) => scope === 'week' || d === dayName)
     .map((day) => ({ day, classes: schedule[day]?.classes || [] }))
@@ -381,20 +417,14 @@ export default function Dashboard({
 
   const weekCheckIns = habitsDonePerDay.reduce((a, b) => a + b, 0);
 
-  // Project tasks completed this week, bucketed by the day they were marked complete
-  const projectsDonePerDay = useMemo(() => {
-    const counts = DAYS.map(() => 0);
-    const weekStart = startOfWeek(today);
-    const weekEnd = endOfWeek(today);
-    projects.forEach((p) =>
-      p.tasks.forEach((t) => {
-        if (t.status !== 'complete' || !t.completedAt) return;
-        const done = parseISO(t.completedAt);
-        if (isWithinInterval(done, { start: weekStart, end: weekEnd })) counts[done.getDay()]++;
-      })
-    );
-    return counts;
-  }, [projects, today]);
+  const { tasksDonePerDay, projectsDonePerDay } = useMemo(() => {
+    const report = buildReport(userData, 'week', today);
+    const tasksDonePerDay = DAYS.map(() => 0);
+    const projectsDonePerDay = DAYS.map(() => 0);
+    for (const { date } of report.tasks) tasksDonePerDay[date.getDay()]++;
+    for (const { date } of report.projectTasks) projectsDonePerDay[date.getDay()]++;
+    return { tasksDonePerDay, projectsDonePerDay };
+  }, [userData, today]);
 
   const chartSeries = [
     { key: 'tasks', label: 'tasks', legend: 'Tasks done', values: tasksDonePerDay, color: accent },
@@ -428,28 +458,7 @@ export default function Dashboard({
     { total: 0, complete: 0, inProgress: 0 }
   );
 
-  // Current Cycle Phase Calculation
-  const cycle = useMemo(() => {
-    if (!periodData.startDate) return null;
-    try {
-      const start = parseISO(periodData.startDate);
-      const end = periodData.endDate ? parseISO(periodData.endDate) : null;
-      const periodDuration = end ? Math.max(1, differenceInDays(end, start) + 1) : 5;
-      const diff = differenceInDays(today, start);
-      const cycleDay = ((diff % 28) + 28) % 28;
-
-      let phase = 'normal';
-      if (end && isWithinInterval(today, { start, end })) phase = 'period';
-      else if (!end && isSameDay(today, start)) phase = 'period';
-      else if (cycleDay < periodDuration) phase = 'period';
-      else if (cycleDay < 12) phase = 'follicular';
-      else if (cycleDay < 16) phase = 'ovulation';
-      else if (cycleDay < 28) phase = 'luteal';
-      return { phase, cycleDay: cycleDay + 1 };
-    } catch {
-      return null;
-    }
-  }, [periodData, today]);
+  const cycle = getCyclePhase(today, periodData.startDate, periodData.endDate);
   const phaseColor = PHASE_COLORS[cycle?.phase || 'normal'];
 
   // --- Mutations (immutable so React & Firebase sync see fresh objects) ---
@@ -465,7 +474,7 @@ export default function Dashboard({
     updateDayTasks(day, (tasks) => [...tasks, { id: crypto.randomUUID(), name, completed: false }]);
 
   const toggleTask = (day: DayOfWeek, id: string) =>
-    updateDayTasks(day, (tasks) => tasks.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)));
+    updateDayTasks(day, (tasks) => tasks.map((t) => (t.id === id ? toggleTaskCompletion(t) : t)));
 
   const deleteTask = (day: DayOfWeek, id: string) =>
     updateDayTasks(day, (tasks) => tasks.filter((t) => t.id !== id));
@@ -500,6 +509,7 @@ export default function Dashboard({
                 <button
                   key={s}
                   onClick={() => setScope(s)}
+                  aria-pressed={scope === s}
                   className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                     scope === s ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
                   }`}
@@ -519,10 +529,9 @@ export default function Dashboard({
               className="flex items-center gap-3 pl-1.5 pr-3 py-1.5 rounded-2xl hover:bg-white/50 transition-colors group"
               title="Edit profile & popups"
             >
-              <img
+              <ProfilePhoto
                 src={avatarSrc}
                 alt="Grace"
-                referrerPolicy="no-referrer"
                 className="w-10 h-10 rounded-xl object-cover bg-white/70 border border-white shadow-sm"
               />
               <div className="text-left">
@@ -635,7 +644,7 @@ export default function Dashboard({
           </div>
 
           {/* Accountability */}
-          <AccountabilityCard userData={userData} scope={scope} className="sm:col-span-2 lg:col-span-3" />
+          <AccountabilityCard userData={userData} scope={scope} now={now} className="sm:col-span-2 lg:col-span-3" />
         </div>
 
         {/* Projects: one card per project with status counts */}

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import ProfilePhoto from './ProfilePhoto';
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -25,6 +26,11 @@ import {
 import { BrainIconId, ProfileConfig } from '../types/brainConfig';
 import { getBrainConfig } from '../services/brainConfigStorage';
 import { THEME_STYLES } from '../utils/themeStyles';
+import CAMERA_IMG from '../assets/images/camera_cutout.png';
+import BRIEFCASE_IMG from '../assets/images/briefcase_cutout.png';
+import CONTROLLER_IMG from '../assets/images/controller_cutout.png';
+import BOOK_IMG from '../assets/images/book_cutout.png';
+import CROSS_IMG from '../assets/images/cross_cutout.png';
 import BrainCustomizerModal from './BrainCustomizerModal';
 
 interface BrainPickerProps {
@@ -35,13 +41,6 @@ interface BrainPickerProps {
 }
 
 type BrainCategory = BrainIconId | null;
-
-// Cutout images (transparent PNGs with no background)
-const CAMERA_IMG = '/src/assets/images/camera_cutout.png';
-const BRIEFCASE_IMG = '/src/assets/images/briefcase_cutout.png';
-const CONTROLLER_IMG = '/src/assets/images/controller_cutout.png';
-const BOOK_IMG = '/src/assets/images/book_cutout.png';
-const CROSS_IMG = '/src/assets/images/cross_cutout.png';
 
 const CUTOUT_ASSETS: Record<BrainIconId, string> = {
   camera: CAMERA_IMG,
@@ -246,10 +245,9 @@ export default function BrainPicker({
             aria-label="Grace Profile Avatar - Click to pick my brain"
           >
             {/* Photo rendered directly without frame or border */}
-            <img 
+            <ProfilePhoto
               src={config.photoUrl} 
               alt="Grace" 
-              referrerPolicy="no-referrer"
               className="w-full h-full object-cover rounded-3xl pointer-events-none select-none shadow-md transition-all duration-200"
             />
           </motion.button>

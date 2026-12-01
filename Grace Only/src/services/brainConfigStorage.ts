@@ -4,7 +4,7 @@
  */
 
 import { ProfileConfig } from '../types/brainConfig';
-import { DEFAULT_BRAIN_CONFIG, DEFAULT_PHOTO_HEAD } from '../config/defaultBrainConfig';
+import { DEFAULT_BRAIN_CONFIG, DEFAULT_PHOTO_HEAD, resolveProfilePhoto } from '../config/defaultBrainConfig';
 import { saveBrainConfigToFirebase } from './firebaseSyncService';
 
 const STORAGE_KEY = 'grace_brain_profile_config';
@@ -19,7 +19,7 @@ export function getBrainConfig(): ProfileConfig {
       if (legacyAvatar) {
         return {
           ...DEFAULT_BRAIN_CONFIG,
-          photoUrl: legacyAvatar,
+          photoUrl: resolveProfilePhoto(legacyAvatar),
         };
       }
       return DEFAULT_BRAIN_CONFIG;
@@ -28,7 +28,7 @@ export function getBrainConfig(): ProfileConfig {
     const parsed = JSON.parse(raw) as Partial<ProfileConfig>;
     // Deep merge to ensure all icons and fallback structures exist
     const merged: ProfileConfig = {
-      photoUrl: parsed.photoUrl || localStorage.getItem(LEGACY_AVATAR_KEY) || DEFAULT_PHOTO_HEAD,
+      photoUrl: resolveProfilePhoto(parsed.photoUrl || localStorage.getItem(LEGACY_AVATAR_KEY) || undefined),
       profileTitle: parsed.profileTitle || DEFAULT_BRAIN_CONFIG.profileTitle,
       icons: {
         camera: { ...DEFAULT_BRAIN_CONFIG.icons.camera, ...(parsed.icons?.camera || {}) },
@@ -68,7 +68,7 @@ export function saveBrainConfig(config: ProfileConfig): void {
 export function applyRemoteBrainConfig(remoteConfig: ProfileConfig): ProfileConfig {
   try {
     const merged: ProfileConfig = {
-      photoUrl: remoteConfig.photoUrl || DEFAULT_PHOTO_HEAD,
+      photoUrl: resolveProfilePhoto(remoteConfig.photoUrl),
       profileTitle: remoteConfig.profileTitle || DEFAULT_BRAIN_CONFIG.profileTitle,
       icons: {
         camera: { ...DEFAULT_BRAIN_CONFIG.icons.camera, ...(remoteConfig.icons?.camera || {}) },
