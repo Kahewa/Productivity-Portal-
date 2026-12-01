@@ -54,6 +54,7 @@ export interface Project {
   dueDate: string | null; // yyyy-MM-dd, optional
   tasks: ProjectTask[];
   createdAt: string; // ISO string
+  updatedAt?: string; // ISO string, last edit; most recent sorts first
 }
 
 export interface UserData {

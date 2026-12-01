@@ -19,6 +19,8 @@ interface ProjectTrackerProps {
 }
 
 const STATUSES: ProjectStatus[] = ['not_started', 'in_progress', 'complete'];
+// Display order for tasks inside a project: in progress, then not started, then complete.
+const TASK_ORDER: Record<ProjectStatus, number> = { in_progress: 0, not_started: 1, complete: 2 };
 
 function DueChip({ dueDate, done, onChange }: { dueDate: string | null; done: boolean; onChange?: (d: string | null) => void }) {
   const today = startOfToday();
@@ -102,7 +104,7 @@ function ProjectCard({
   onChange: (p: Project) => void;
   onDelete: () => void;
 }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [taskName, setTaskName] = useState('');
   const [taskDate, setTaskDate] = useState('');
   const prog = projectProgress(project);
@@ -169,7 +171,7 @@ function ProjectCard({
         {open && (
           <motion.div initial={{ height: 0 }} animate={{ height: 'auto' }} exit={{ height: 0 }} className="overflow-hidden">
             <div className="px-5 pb-5 space-y-2">
-              {project.tasks.map((t) => (
+              {[...project.tasks].sort((a, b) => TASK_ORDER[a.status] - TASK_ORDER[b.status]).map((t) => (
                 <div key={t.id} className={`glass-strong flex flex-wrap md:flex-nowrap items-center gap-2 sm:gap-3 pl-3 pr-3.5 py-2.5 rounded-2xl border-l-4 group ${STATUS_META[t.status].edge}`}>
                   <span className={`flex-1 min-w-[8rem] text-[13px] ${t.status === 'complete' ? 'line-through text-slate-400' : 'font-medium text-slate-800'}`}>
                     {t.name}
@@ -259,7 +261,7 @@ export default function ProjectTracker({ data, onUpdate, theme }: ProjectTracker
       const done = projectProgress(p).isDone;
       return filter === 'all' || (filter === 'done' ? done : !done);
     })
-    .sort((a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999'));
+    .sort((a, b) => (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt));
 
   const activeCount = projects.filter((p) => !projectProgress(p).isDone).length;
   const openTasks = projects.reduce((n, p) => n + p.tasks.filter((t) => t.status !== 'complete').length, 0);
@@ -339,7 +341,7 @@ export default function ProjectTracker({ data, onUpdate, theme }: ProjectTracker
               key={p.id}
               project={p}
               accent={themeDef.accent}
-              onChange={(next) => save(projects.map((x) => (x.id === p.id ? next : x)))}
+              onChange={(next) => save(projects.map((x) => (x.id === p.id ? { ...next, updatedAt: new Date().toISOString() } : x)))}
               onDelete={() => save(projects.filter((x) => x.id !== p.id))}
             />
           ))}
