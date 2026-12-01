@@ -185,7 +185,7 @@ export default function MeetingNotes({ data, onUpdate }: MeetingNotesProps) {
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'tween', duration: 0.2 }}
-            className="fixed md:static inset-0 md:inset-auto z-[60] w-full md:w-[420px] shrink-0 flex flex-col bg-white md:bg-white/80 md:backdrop-blur-xl md:border-l md:border-white/70 shadow-2xl md:shadow-none"
+            className="fixed md:static inset-0 md:inset-auto z-[60] w-full md:w-[50vw] shrink-0 flex flex-col bg-white md:bg-white/80 md:backdrop-blur-xl md:border-l md:border-white/70 shadow-2xl md:shadow-none"
           >
             <div className="flex items-center justify-between px-5 pt-5 pb-3">
               <div>

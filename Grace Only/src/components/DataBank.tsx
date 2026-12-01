@@ -36,7 +36,26 @@ function normalizeUrl(url: string) {
 }
 
 export default function DataBank({ data, onUpdate }: DataBankProps) {
-  const links = data.links || [];
+  const saved = data.links || [];
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<LinkCard[] | null>(null);
+  const links = preview || saved;
+
+  const dragOver = (e: React.DragEvent, overId: string) => {
+    e.preventDefault();
+    if (!dragId || dragId === overId) return;
+    const list = [...links];
+    const from = list.findIndex((l) => l.id === dragId);
+    const to = list.findIndex((l) => l.id === overId);
+    if (from < 0 || to < 0) return;
+    list.splice(to, 0, list.splice(from, 1)[0]);
+    setPreview(list);
+  };
+  const endDrag = (commit: boolean) => {
+    if (commit && preview) onUpdate({ ...data, links: preview });
+    setDragId(null);
+    setPreview(null);
+  };
   const [editing, setEditing] = useState<string | null>(null); // card id, 'new', or null
   const [form, setForm] = useState(empty);
 
@@ -76,7 +95,15 @@ export default function DataBank({ data, onUpdate }: DataBankProps) {
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           {links.map((card) => (
-            <div key={card.id} className="group relative aspect-square">
+            <div
+              key={card.id}
+              draggable
+              onDragStart={(e) => { setDragId(card.id); e.dataTransfer.effectAllowed = 'move'; }}
+              onDragOver={(e) => dragOver(e, card.id)}
+              onDrop={(e) => { e.preventDefault(); endDrag(true); }}
+              onDragEnd={() => endDrag(false)}
+              className={`group relative aspect-square cursor-grab active:cursor-grabbing transition-opacity ${dragId === card.id ? 'opacity-40' : ''}`}
+            >
               <a
                 href={card.url}
                 target="_blank"
@@ -84,6 +111,7 @@ export default function DataBank({ data, onUpdate }: DataBankProps) {
                 className="glass h-full w-full rounded-3xl p-4 flex flex-col items-center justify-center gap-3 text-center text-slate-800 hover:-translate-y-0.5 hover:shadow-lg transition-all"
                 style={{ background: `linear-gradient(145deg, ${card.color}38, rgba(255,255,255,0.62) 60%)` }}
                 title={card.url}
+                draggable={false}
               >
                 <span
                   className="w-14 h-14 md:w-16 md:h-16 rounded-2xl flex items-center justify-center text-white"
