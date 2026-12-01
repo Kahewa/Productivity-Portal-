@@ -19,7 +19,8 @@ import {
   Sliders,
   FolderKanban,
   BarChart3,
-  Library
+  Library,
+  NotebookPen
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import TaskTracker from './components/TaskTracker';
@@ -31,6 +32,7 @@ import ThemeModal from './components/ThemeModal';
 import Dashboard, { SyncBadge, PageId } from './components/Dashboard';
 import Report from './components/Report';
 import DataBank from './components/DataBank';
+import MeetingNotes from './components/MeetingNotes';
 import { snapshotWeek } from './utils/report';
 import BrainCustomizerModal from './components/BrainCustomizerModal';
 import { getBrainConfig, applyRemoteBrainConfig } from './services/brainConfigStorage';
@@ -125,6 +127,7 @@ const NAV_ITEMS: { id: PageId; label: string; short: string; icon: typeof Layout
   { id: 'calendar', label: 'Events', short: 'Events', icon: CalendarIcon },
   { id: 'period', label: 'Cycle Tracker', short: 'Cycle', icon: Droplets },
   { id: 'bank', label: 'Data Bank', short: 'Bank', icon: Library },
+  { id: 'notes', label: 'Meeting Notes', short: 'Notes', icon: NotebookPen },
   { id: 'report', label: 'Reports', short: 'Report', icon: BarChart3 }
 ];
 
@@ -297,10 +300,11 @@ export function App() {
             ...remote.userData,
             links: remote.userData.links ?? userData.links,
             history: remote.userData.history ?? userData.history,
+            notes: remote.userData.notes ?? userData.notes,
           };
           setUserData(merged);
           localStorage.setItem('grace_tracker_data', JSON.stringify(merged));
-          if ((!remote.userData.links && userData.links?.length) || (!remote.userData.history && userData.history?.length)) {
+          if ((!remote.userData.links && userData.links?.length) || (!remote.userData.history && userData.history?.length) || (!remote.userData.notes && userData.notes?.length)) {
             saveUserDataToFirebase(merged).catch(() => {});
           }
         } else {
@@ -629,6 +633,18 @@ export function App() {
                 className="absolute inset-x-0 top-0 bottom-[68px] md:bottom-0"
               >
                 <DataBank data={userData} onUpdate={handleUpdateUserData} />
+              </motion.div>
+            )}
+            {activePage === 'notes' && (
+              <motion.div
+                key="notes"
+                initial={{ opacity: 0, scale: 0.99 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 1.01 }}
+                transition={{ duration: 0.15 }}
+                className="absolute inset-x-0 top-0 bottom-[68px] md:bottom-0"
+              >
+                <MeetingNotes data={userData} onUpdate={handleUpdateUserData} />
               </motion.div>
             )}
           </AnimatePresence>

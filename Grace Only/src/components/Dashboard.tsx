@@ -34,7 +34,7 @@ import { buildHealthReport, HealthStatus } from '../utils/accountability';
 import { projectProgress, projectHealth, nearestDeadline, getUrgency, dueLabel, URGENCY_META, STATUS_META } from '../utils/projects';
 import { THEMES } from '../theme';
 
-export type PageId = 'dashboard' | 'planner' | 'projects' | 'calendar' | 'period' | 'report' | 'bank';
+export type PageId = 'dashboard' | 'planner' | 'projects' | 'calendar' | 'period' | 'report' | 'bank' | 'notes';
 
 const DAYS: DayOfWeek[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 

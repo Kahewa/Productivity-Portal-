@@ -122,6 +122,7 @@ export async function saveUserDataToFirebase(data: UserData): Promise<void> {
       projects: data.projects || [],
       links: data.links || [],
       history: data.history || [],
+      notes: data.notes || [],
     };
     await setDoc(doc(db, 'trackers', 'grace'), payload);
     setSyncState('synced', 'Saved to Firebase');

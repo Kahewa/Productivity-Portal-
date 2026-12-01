@@ -64,6 +64,7 @@ export interface UserData {
   projects?: Project[]; // not reset weekly
   links?: LinkCard[]; // Data Bank cards
   history?: WeekRecord[]; // completed-only snapshots, appended at each weekly reset
+  notes?: MeetingNote[]; // Meeting Notes, newest first by createdAt
 }
 
 /** Completed-only record of one week, captured before the Sunday reset wipes it. */
@@ -88,3 +89,12 @@ export interface LinkCard {
   color: string; // hex
   icon: string; // lucide icon name, see DataBank ICONS
 }
+
+export interface MeetingNote {
+  id: string;
+  title: string;
+  body: string;
+  createdAt: string; // ISO string, set automatically when added
+  updatedAt?: string;
+}
+
