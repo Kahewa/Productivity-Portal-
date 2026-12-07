@@ -103,7 +103,14 @@ export default function SavingsGoals({ goals, accent, onUpdate }: SavingsGoalsPr
             <div>
               <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Actual spent</h2>
               <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{formatMoney(totalSpent)}</p>
-              <p className="mt-1 text-sm text-slate-600">On achieved goals</p>
+              <dl className="mt-1 grid grid-cols-[auto_auto] gap-x-3 text-sm tabular-nums text-slate-600">
+                <dt>Target achieved</dt><dd className="text-right">{formatMoney(achievedTarget)}</dd>
+                <dt>Actual spent</dt><dd className="text-right">{formatMoney(totalSpent)}</dd>
+                <dt>Difference</dt>
+                <dd className={`text-right font-semibold ${spentDifference > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                  {spentDifference > 0 ? '+' : spentDifference < 0 ? '−' : ''}{formatMoney(Math.abs(spentDifference))}
+                </dd>
+              </dl>
             </div>
             <div className="text-right tabular-nums">
               <p className={`text-lg font-bold ${spentDifference > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
@@ -126,7 +133,7 @@ export default function SavingsGoals({ goals, accent, onUpdate }: SavingsGoalsPr
         <p className="glass rounded-3xl p-5 text-sm text-slate-500">No savings goals yet.</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
-          {goals.map((goal) => (
+          {[...goals].sort((a, b) => Number(!!a.achieved) - Number(!!b.achieved)).map((goal) => (
             <li key={goal.id} className={`flex items-center gap-3 rounded-3xl p-4 sm:gap-4 ${
               goal.achieved ? 'border-2 border-emerald-400 bg-emerald-50 shadow-sm' : 'glass'
             }`}>
