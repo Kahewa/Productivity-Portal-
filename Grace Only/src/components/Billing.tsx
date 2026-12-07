@@ -48,8 +48,9 @@ function dueLabel(dueDate: string): { text: string; tone: string } {
   const days = differenceInCalendarDays(date, startOfToday());
   if (days < 0) return { text: `Overdue ${-days}d`, tone: 'text-rose-600 bg-rose-50' };
   if (days === 0) return { text: 'Due today', tone: 'text-amber-700 bg-amber-50' };
-  if (days <= 7) return { text: `Due in ${days}d`, tone: 'text-amber-700 bg-amber-50' };
-  return { text: format(date, 'MMM d'), tone: 'text-slate-600 bg-slate-100' };
+  if (days === 1) return { text: '1 day left', tone: 'text-amber-700 bg-amber-50' };
+  if (days <= 7) return { text: `${days} days left`, tone: 'text-amber-700 bg-amber-50' };
+  return { text: `${days} days left`, tone: 'text-slate-600 bg-slate-100' };
 }
 
 export default function Billing({ data, onUpdate, theme, activities, onUpdateActivities }: BillingProps) {
@@ -80,7 +81,14 @@ export default function Billing({ data, onUpdate, theme, activities, onUpdateAct
     if (changed) save(fixed);
   }, [bills]);
 
-  const visible = bills.filter((b) => !isCancelled(b) && (filter === 'all' || b.kind === filter));
+  // Earliest next payment first; paid-off bills and bills without a valid date go last.
+  const dueTime = (b: Bill) => {
+    const date = parseISO(b.dueDate ?? '');
+    return b.closed || !isValid(date) ? Infinity : date.getTime();
+  };
+  const visible = bills
+    .filter((b) => !isCancelled(b) && (filter === 'all' || b.kind === filter))
+    .sort((a, b) => dueTime(a) - dueTime(b));
   const closed = bills.filter((b) => isCancelled(b) && (filter === 'all' || b.kind === filter));
 
   const activeTotal = bills.filter((b) => !b.closed).reduce((sum, b) => sum + b.amount, 0);

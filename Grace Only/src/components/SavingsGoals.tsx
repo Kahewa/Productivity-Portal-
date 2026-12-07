@@ -38,13 +38,28 @@ export default function SavingsGoals({ goals, accent, onUpdate }: SavingsGoalsPr
   const totalTarget = goals.reduce((sum, goal) => sum + goal.target, 0);
   const totalSaved = goals.reduce((sum, goal) => sum + goal.saved, 0);
   const totalSpent = goals.reduce((sum, goal) => sum + (goal.achieved ? goal.spentAtAchievement ?? goal.saved : 0), 0);
+  const achievedTarget = goals.reduce((sum, goal) => sum + (goal.achieved ? goal.target : 0), 0);
+  const spentDifference = totalSpent - achievedTarget;
+  const [achieving, setAchieving] = useState<{ goal: SavingsGoal; date: string } | null>(null);
 
   function toggleAchievement(goal: SavingsGoal) {
-    const achieved = !goal.achieved;
-    const achievedAt = achieved ? format(new Date(), 'yyyy-MM-dd') : undefined;
+    if (!goal.achieved) {
+      setAchieving({ goal, date: format(new Date(), 'yyyy-MM-dd') });
+      return;
+    }
     onUpdate(goals.map((item) => item.id === goal.id
-      ? { ...item, achieved, achievedAt, spentAtAchievement: achieved ? item.saved : undefined }
+      ? { ...item, achieved: false, achievedAt: undefined, spentAtAchievement: undefined }
       : item));
+  }
+
+  function confirmAchievement(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!achieving || !isValid(parseISO(achieving.date))) return;
+    const { goal, date } = achieving;
+    onUpdate(goals.map((item) => item.id === goal.id
+      ? { ...item, achieved: true, achievedAt: date, spentAtAchievement: item.saved }
+      : item));
+    setAchieving(null);
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -90,7 +105,14 @@ export default function SavingsGoals({ goals, accent, onUpdate }: SavingsGoalsPr
               <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{formatMoney(totalSpent)}</p>
               <p className="mt-1 text-sm text-slate-600">On achieved goals</p>
             </div>
-            <ProgressCircle saved={totalSpent} target={totalTarget} accent={accent} label="of total target spent" />
+            <div className="text-right tabular-nums">
+              <p className={`text-lg font-bold ${spentDifference > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                {spentDifference > 0 ? '+' : spentDifference < 0 ? '−' : ''}{formatMoney(Math.abs(spentDifference))}
+              </p>
+              <p className="text-xs text-slate-500">
+                {spentDifference > 0 ? 'over target' : spentDifference < 0 ? 'under target' : 'on target'}
+              </p>
+            </div>
           </section>
         </div>
         <button onClick={() => setDraft({ name: '', target: '', saved: '0' })}
@@ -150,6 +172,27 @@ export default function SavingsGoals({ goals, accent, onUpdate }: SavingsGoalsPr
             </li>
           ))}
         </ul>
+      )}
+
+      {achieving && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/30 p-4" onClick={() => setAchieving(null)}>
+          <form role="dialog" aria-modal="true" aria-labelledby="achieve-goal-title" onSubmit={confirmAchievement}
+            onClick={(event) => event.stopPropagation()} className="w-full max-w-sm space-y-4 rounded-3xl bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h2 id="achieve-goal-title" className="font-semibold text-slate-900">Achieve {achieving.goal.name}</h2>
+              <button type="button" onClick={() => setAchieving(null)} aria-label="Close" className="rounded-lg p-1 hover:bg-slate-100">
+                <X size={18} />
+              </button>
+            </div>
+            <label className="block text-xs text-slate-600">Date achieved
+              <input className={input} type="date" value={achieving.date} required autoFocus
+                onChange={(event) => setAchieving({ ...achieving, date: event.target.value })} />
+            </label>
+            <button type="submit" className="w-full rounded-xl bg-emerald-600 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700">
+              Mark achieved
+            </button>
+          </form>
+        </div>
       )}
 
       {draft && (
