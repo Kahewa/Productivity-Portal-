@@ -4,7 +4,7 @@
  */
 
 import {
-  addDays, addMonths, addWeeks, addYears, endOfMonth, endOfWeek, endOfYear, format,
+  addDays, addMonths, addWeeks, addYears, differenceInCalendarDays, endOfMonth, endOfWeek, endOfYear, format,
   isValid, isWithinInterval, parseISO, startOfMonth, startOfToday, startOfWeek, startOfYear
 } from 'date-fns';
 import { DayOfWeek, UserData, WeekRecord } from '../types';
@@ -49,6 +49,14 @@ export function periodLabel(period: ReportPeriod, anchor: Date) {
 
 export interface CompletedItem { name: string; date: Date }
 
+export interface CompletionBucket {
+  label: string;
+  tasks: number;
+  habits: number;
+  projectTasks: number;
+  projectsFinished: number;
+}
+
 export interface Report {
   tasks: CompletedItem[];
   habits: { name: string; count: number }[];
@@ -56,7 +64,7 @@ export interface Report {
   projectTasks: (CompletedItem & { project: string })[];
   projectsFinished: CompletedItem[];
   /** Completions per bucket: days for week, days for month, months for year. */
-  buckets: { label: string; count: number }[];
+  buckets: CompletionBucket[];
 }
 
 export function buildReport(data: UserData, period: ReportPeriod, anchor: Date): Report {
@@ -108,21 +116,21 @@ export function buildReport(data: UserData, period: ReportPeriod, anchor: Date):
     }
   }
 
-  const all = [...tasks.map((t) => t.date), ...habitDates, ...projectTasks.map((t) => t.date)];
-  let buckets: Report['buckets'];
-  if (period === 'year') {
-    buckets = Array.from({ length: 12 }, (_, m) => ({
-      label: format(new Date(range.start.getFullYear(), m, 1), 'MMM'),
-      count: all.filter((d) => d.getMonth() === m).length
-    }));
-  } else {
-    const days: Date[] = [];
-    for (let d = range.start; d <= range.end; d = addDays(d, 1)) days.push(d);
-    buckets = days.map((d) => ({
-      label: period === 'week' ? format(d, 'EEE') : format(d, 'd'),
-      count: all.filter((x) => format(x, 'yyyy-MM-dd') === format(d, 'yyyy-MM-dd')).length
-    }));
-  }
+  const bucketCount = period === 'year' ? 12 : differenceInCalendarDays(range.end, range.start) + 1;
+  const labelFormat = period === 'week' ? 'EEE' : period === 'month' ? 'd' : 'MMM';
+  const buckets: CompletionBucket[] = Array.from({ length: bucketCount }, (_, index) => ({
+    label: format(period === 'year' ? addMonths(range.start, index) : addDays(range.start, index), labelFormat),
+    tasks: 0,
+    habits: 0,
+    projectTasks: 0,
+    projectsFinished: 0,
+  }));
+
+  const bucketFor = (date: Date) => buckets[period === 'year' ? date.getMonth() : differenceInCalendarDays(date, range.start)];
+  for (const task of tasks) bucketFor(task.date).tasks++;
+  for (const date of habitDates) bucketFor(date).habits++;
+  for (const task of projectTasks) bucketFor(task.date).projectTasks++;
+  for (const project of projectsFinished) bucketFor(project.date).projectsFinished++;
 
   const byDate = (a: CompletedItem, b: CompletedItem) => b.date.getTime() - a.date.getTime();
   return {

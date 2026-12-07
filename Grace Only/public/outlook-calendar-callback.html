@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Outlook Calendar sign-in</title>
+  <p>You can close this window and return to Calendar.</p>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const state = params.get('state');
+    const code = params.get('code');
+    history.replaceState(null, '', location.pathname);
+    if (state && /^[A-Za-z0-9_-]{43}$/.test(state)) {
+      const channel = new BroadcastChannel('planner-outlook-' + state);
+      channel.postMessage({ code });
+      channel.close();
+    }
+    window.close();
+  </script>
+</html>

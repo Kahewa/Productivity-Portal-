@@ -19,15 +19,23 @@ import {
   startOfDay,
   parseISO
 } from 'date-fns';
-import { ChevronLeft, ChevronRight, Plus, Trash2, Clock, X, FolderKanban, CalendarDays, ArrowRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Plus, Trash2, Clock, X, FolderKanban, CalendarDays, ArrowRight, Palette, RefreshCw } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Activity, Project, ProjectStatus, ThemeColor } from '../types';
+import { Activity, CalendarCategory, Project, ProjectStatus, ThemeColor } from '../types';
+import CalendarCategories from './CalendarCategories';
+import {
+  CALENDAR_ACCOUNTS, calendarConfigured, prepareGoogleCalendar, readConnectedCalendars, saveConnectedCalendars,
+  syncCalendar, type CalendarSlot,
+} from '../services/calendarSync';
+import { uid } from '../utils/billing';
 import { THEMES, DEFAULT_THEME } from '../theme';
 import { STATUS_META, dueLabel, getUrgency } from '../utils/projects';
 
 interface ActivitiesProps {
   activities: Activity[];
   onUpdate: (activities: Activity[]) => void;
+  customCategories: CalendarCategory[];
+  onUpdateCategories: (categories: CalendarCategory[]) => void;
   highlightDate?: string | null;
   onClearHighlight?: () => void;
   theme?: ThemeColor;
@@ -37,17 +45,24 @@ interface ActivitiesProps {
 
 type ViewMode = 'week' | 'month';
 
-const CATEGORIES: { id: NonNullable<Activity['category']>; label: string; card: string; dot: string }[] = [
-  { id: 'general', label: 'General', card: 'bg-white/85 border-white text-slate-800', dot: 'bg-slate-400' },
-  { id: 'personal', label: 'Personal', card: 'bg-violet-100/90 border-violet-200 text-violet-950', dot: 'bg-violet-500' },
-  { id: 'work', label: 'Work / Career', card: 'bg-sky-100/90 border-sky-200 text-sky-950', dot: 'bg-sky-500' },
-  { id: 'health', label: 'Health & Wellness', card: 'bg-emerald-100/90 border-emerald-200 text-emerald-950', dot: 'bg-emerald-500' },
-  { id: 'study', label: 'Study & Learning', card: 'bg-amber-100/95 border-amber-200 text-amber-950', dot: 'bg-amber-500' }
+const DEFAULT_CATEGORIES: CalendarCategory[] = [
+  { id: 'general', label: 'General', color: '#64748b' },
+  { id: 'personal', label: 'Personal', color: '#8b5cf6' },
+  { id: 'work', label: 'Work / Career', color: '#0284c7' },
+  { id: 'health', label: 'Health & Wellness', color: '#059669' },
+  { id: 'study', label: 'Study & Learning', color: '#d97706' },
+  { id: 'cancel', label: 'Cancel reminder', color: '#e11d48' },
 ];
 
-const categoryOf = (cat?: Activity['category']) => CATEGORIES.find((c) => c.id === cat) || CATEGORIES[0];
+function categoryStyle(category: CalendarCategory): React.CSSProperties {
+  return {
+    backgroundColor: `color-mix(in srgb, ${category.color} 14%, white)`,
+    borderColor: `color-mix(in srgb, ${category.color} 35%, white)`,
+  };
+}
 
 const HOUR_PX = 64;
+const CALENDAR_SLOTS = Object.keys(CALENDAR_ACCOUNTS) as CalendarSlot[];
 
 // --- Time helpers: event times are free text ("2:00 PM", "10:00 AM - 11:30 AM", "All Day") ---
 function parseTimeRange(text: string): { start: number; end: number } | null {
@@ -133,6 +148,8 @@ function layoutDay(events: { activity: Activity; start: number; end: number }[])
 export default function Activities({
   activities,
   onUpdate,
+  customCategories,
+  onUpdateCategories,
   highlightDate,
   onClearHighlight,
   theme = DEFAULT_THEME,
@@ -141,10 +158,24 @@ export default function Activities({
 }: ActivitiesProps) {
   const today = startOfToday();
   const themeDef = THEMES[theme] || THEMES[DEFAULT_THEME];
+  const categories = Array.from(new Map(
+    [...DEFAULT_CATEGORIES, ...customCategories].map((category) => [category.id, category]),
+  ).values());
+  const categoryOf = (id?: string) => categories.find((category) => category.id === id) ?? DEFAULT_CATEGORIES[0];
+  const eventCategories = categories.filter(({ id }) => id !== 'cancel');
+  const [showCategories, setShowCategories] = useState(false);
+  const [connectedCalendars, setConnectedCalendars] = useState(readConnectedCalendars);
+  const [syncing, setSyncing] = useState<CalendarSlot | null>(null);
+  const [syncNotice, setSyncNotice] = useState('');
+  const importedEvents = useMemo(
+    () => Object.values(connectedCalendars).flatMap((calendar) => calendar.events),
+    [connectedCalendars],
+  );
   const [view, setView] = useState<ViewMode>('month');
   const [anchor, setAnchor] = useState<Date>(today);
   const [now, setNow] = useState(() => new Date());
   const [detail, setDetail] = useState<Activity | null>(null);
+  const importedDetail = importedEvents.find((event) => event.id === detail?.id);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [form, setForm] = useState({ name: '', date: format(today, 'yyyy-MM-dd'), start: '', end: '', category: 'general' as Activity['category'] });
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -153,6 +184,27 @@ export default function Activities({
     const id = setInterval(() => setNow(new Date()), 60 * 1000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (calendarConfigured('google-1')) prepareGoogleCalendar().catch(() => {});
+  }, []);
+
+  async function handleCalendarSync(slot: CalendarSlot) {
+    setSyncing(slot);
+    setSyncNotice('');
+    try {
+      const calendars = readConnectedCalendars();
+      const calendar = await syncCalendar(slot, calendars);
+      const updated = { ...readConnectedCalendars(), [slot]: calendar };
+      saveConnectedCalendars(updated);
+      setConnectedCalendars(updated);
+      setSyncNotice(`Synced ${calendar.events.length} events from ${calendar.account}.`);
+    } catch (error) {
+      setSyncNotice(error instanceof Error ? error.message : 'Calendar sync failed. Try again.');
+    } finally {
+      setSyncing(null);
+    }
+  }
 
   // Jump to a date when redirected from elsewhere in the app
   useEffect(() => {
@@ -171,7 +223,7 @@ export default function Activities({
   }, [view, anchor]);
 
   const eventsOn = (d: Date) =>
-    activities.filter((a) => {
+    [...activities, ...importedEvents].filter((a) => {
       try {
         return isSameDay(parseISO(a.date), d);
       } catch {
@@ -206,7 +258,7 @@ export default function Activities({
     return { timed: layoutDay(timed), allDay, projectItems: projectItemsOn(d) };
   };
 
-  const dayData = useMemo(() => days.map((d) => ({ date: d, ...splitDay(d) })), [days, activities, projects]);
+  const dayData = useMemo(() => days.map((d) => ({ date: d, ...splitDay(d) })), [days, activities, projects, importedEvents]);
 
   const showsToday = days.some((d) => isSameDay(d, today));
 
@@ -268,7 +320,7 @@ export default function Activities({
       if (form.end && inputToMinutes(form.end) > s) time += ` - ${formatMinutes(inputToMinutes(form.end))}`;
     }
     const activity: Activity = {
-      id: crypto.randomUUID(),
+      id: uid(),
       name: form.name.trim(),
       time,
       date: startOfDay(parseISO(form.date)).toISOString(),
@@ -291,12 +343,12 @@ export default function Activities({
       ? 'bg-emerald-100/90 border-emerald-200 text-emerald-900'
       : urgency === 'overdue' || urgency === 'today' || urgency === 'soon'
         ? 'bg-rose-100/95 border-rose-300 text-rose-900'
-        : 'bg-white/85 border-white text-slate-800';
+        : 'bg-slate-100 border-slate-200 text-slate-800';
     return (
       <button
         onClick={() => onOpenProjects?.()}
         title={`${item.isDeadline ? 'Project deadline' : `Task in ${item.project.name}`}${item.status ? ` · ${STATUS_META[item.status].label}` : ''} · ${item.done ? 'Done' : dueLabel(item.dueDate, today)}`}
-        className={`w-full text-left rounded-xl border px-2 py-1 flex items-center gap-1.5 hover:brightness-[0.98] ${tone}`}
+        className={`w-full text-left rounded-md border px-1.5 py-1 flex items-center gap-1.5 hover:brightness-[0.98] ${tone}`}
       >
         {item.isDeadline ? (
           <FolderKanban size={11} className="shrink-0" />
@@ -314,8 +366,8 @@ export default function Activities({
   const AllDayChip = ({ a }: { a: Activity }) => {
     const c = categoryOf(a.category);
     return (
-      <button onClick={() => setDetail(a)} className={`w-full text-left rounded-xl border px-2 py-1 flex items-center gap-1.5 ${c.card}`}>
-        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${c.dot}`} />
+      <button onClick={() => setDetail(a)} className="flex w-full items-center gap-1.5 rounded-md border px-1.5 py-1 text-left text-slate-900" style={categoryStyle(c)}>
+        <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: c.color }} />
         <span className="text-[10px] font-semibold truncate">{a.name}</span>
       </button>
     );
@@ -323,9 +375,9 @@ export default function Activities({
 
   const legend = (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-500">
-      {CATEGORIES.map((c) => (
+      {categories.map((c) => (
         <span key={c.id} className="flex items-center gap-1.5">
-          <span className={`w-2 h-2 rounded-full ${c.dot}`} />
+          <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: c.color }} />
           {c.label}
         </span>
       ))}
@@ -336,11 +388,11 @@ export default function Activities({
 
   // --- Time grid (day & week) ---
   const timeGrid = (
-    <div className="glass rounded-3xl p-3 md:p-4 overflow-hidden">
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="overflow-x-auto">
-        <div className="min-w-[860px]">
+        <div className="min-w-[760px]">
           {/* Day headers */}
-          <div className="grid gap-2" style={{ gridTemplateColumns: `52px repeat(${days.length}, minmax(0, 1fr))` }}>
+          <div className="grid bg-slate-50/80" style={{ gridTemplateColumns: `52px repeat(${days.length}, minmax(0, 1fr))` }}>
             <div className="flex flex-col items-center justify-end pb-1 text-[10px] font-semibold text-slate-400">
               <span>W{format(days[0], 'w')}</span>
             </div>
@@ -351,12 +403,13 @@ export default function Activities({
                   key={d.toISOString()}
                   onClick={() => openAdd(d)}
                   title="Add an event on this day"
-                  className={`rounded-2xl py-2.5 text-center transition-transform hover:scale-[1.02] ${
-                    isToday ? 'accent-fill text-white' : 'glass-strong text-slate-800'
-                  }`}
+                  aria-label={`Add event on ${format(d, 'EEEE, MMMM d')}`}
+                  className="group flex flex-col items-center gap-1 border-l border-slate-200 py-3 hover:bg-slate-100 focus-visible:bg-slate-100"
                 >
-                  <p className={`text-[10px] font-semibold uppercase tracking-wider ${isToday ? 'text-white/85' : 'text-slate-400'}`}>{format(d, 'EEE')}</p>
-                  <p className="text-sm font-bold">{format(d, 'dd/MM')}</p>
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">{format(d, 'EEE')}</span>
+                  <span className={`grid size-9 place-items-center rounded-full text-lg font-semibold ${isToday ? 'accent-fill text-white' : 'text-slate-800'}`}>
+                    {format(d, 'd')}
+                  </span>
                 </button>
               );
             })}
@@ -364,10 +417,10 @@ export default function Activities({
 
           {/* All-day lane: projects & untimed events */}
           {dayData.some((d) => d.allDay.length + d.projectItems.length > 0) && (
-            <div className="grid gap-2 mt-2" style={{ gridTemplateColumns: `52px repeat(${days.length}, minmax(0, 1fr))` }}>
+            <div className="grid border-t border-slate-200" style={{ gridTemplateColumns: `52px repeat(${days.length}, minmax(0, 1fr))` }}>
               <div className="text-[9px] font-semibold uppercase tracking-wider text-slate-400 text-center pt-1.5 leading-tight">All<br />day</div>
               {dayData.map((d) => (
-                <div key={d.date.toISOString()} className="space-y-1 min-w-0">
+                <div key={d.date.toISOString()} className="min-w-0 space-y-1 border-l border-slate-200 p-1">
                   {d.projectItems.map((p) => <ProjectChip key={p.id} item={p} compact={view === 'week'} />)}
                   {d.allDay.map((a) => <AllDayChip key={a.id} a={a} />)}
                 </div>
@@ -376,8 +429,8 @@ export default function Activities({
           )}
 
           {/* Hours */}
-          <div ref={scrollRef} className="relative mt-2 max-h-[62vh] overflow-y-auto pr-1">
-            <div className="relative grid gap-2" style={{ gridTemplateColumns: `52px repeat(${days.length}, minmax(0, 1fr))`, height: hours.length * HOUR_PX }}>
+          <div ref={scrollRef} className="relative max-h-[64vh] overflow-y-auto border-t border-slate-200">
+            <div className="relative grid" style={{ gridTemplateColumns: `52px repeat(${days.length}, minmax(0, 1fr))`, height: hours.length * HOUR_PX }}>
               {/* Gutter */}
               <div className="relative">
                 {hours.map((h) => (
@@ -392,7 +445,7 @@ export default function Activities({
                 return (
                   <div
                     key={d.date.toISOString()}
-                    className={`relative rounded-2xl ${isToday ? 'bg-white/45' : 'bg-white/20'}`}
+                    className={`relative border-l border-slate-200 ${isToday ? 'bg-slate-50/80' : 'bg-white'}`}
                     onDoubleClick={(e) => {
                       const rect = e.currentTarget.getBoundingClientRect();
                       const mins = startHour * 60 + Math.floor(((e.clientY - rect.top) / HOUR_PX) * 2) * 30;
@@ -401,7 +454,7 @@ export default function Activities({
                     title="Double-click to add an event"
                   >
                     {hours.map((h) => (
-                      <div key={h} className="absolute inset-x-0 border-t border-slate-400/15" style={{ top: (h - startHour) * HOUR_PX }} />
+                      <div key={h} className="absolute inset-x-0 border-t border-slate-200/80" style={{ top: (h - startHour) * HOUR_PX }} />
                     ))}
 
                     {d.timed.map((t) => {
@@ -414,13 +467,11 @@ export default function Activities({
                           key={t.activity.id}
                           onClick={() => setDetail(t.activity)}
                           title={`${t.activity.name} · ${formatMinutes(t.start)} – ${formatMinutes(t.end)}`}
-                          className={`absolute rounded-2xl border p-2 text-left overflow-hidden shadow-sm hover:shadow-md hover:z-10 transition-shadow ${c.card}`}
-                          style={{ top: top + 2, height, left: `calc(${t.lane * width}% + 2px)`, width: `calc(${width}% - 4px)` }}
+                          className="absolute overflow-hidden rounded-md border p-1.5 text-left text-slate-900 shadow-sm transition-shadow hover:z-10 hover:shadow-md"
+                          style={{ ...categoryStyle(c), top: top + 2, height, left: `calc(${t.lane * width}% + 2px)`, width: `calc(${width}% - 4px)` }}
                         >
                           <div className="flex items-center gap-1.5">
-                            <span className={`w-5 h-5 rounded-lg flex items-center justify-center shrink-0 ${c.dot} text-white`}>
-                              <CalendarDays size={11} />
-                            </span>
+                            <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: c.color }} />
                             <p className="text-[11px] font-bold leading-tight truncate">{t.activity.name}</p>
                           </div>
                           {height > 44 && (
@@ -440,7 +491,7 @@ export default function Activities({
                   <span className="absolute left-0 -translate-y-1/2 px-1.5 py-0.5 rounded-md text-[9px] font-bold text-white" style={{ background: themeDef.accent }}>
                     {format(now, 'HH:mm')}
                   </span>
-                  <div className="ml-[52px] border-t-2 border-dashed" style={{ borderColor: themeDef.accent }} />
+                  <div className="ml-[52px] border-t-2" style={{ borderColor: themeDef.accent }} />
                 </div>
               )}
             </div>
@@ -452,13 +503,13 @@ export default function Activities({
 
   // --- Month grid ---
   const monthGrid = (
-    <div className="glass rounded-3xl p-3 md:p-4">
-      <div className="grid grid-cols-7 gap-2 mb-2">
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="grid grid-cols-7 bg-slate-50">
         {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
-          <div key={d} className="text-center text-[10px] font-semibold uppercase tracking-wider text-slate-400 py-1">{d}</div>
+          <div key={d} className="py-2.5 text-center text-[10px] font-semibold uppercase tracking-wide text-slate-600 md:text-xs">{d}</div>
         ))}
       </div>
-      <div className="grid grid-cols-7 gap-2">
+      <div className="grid grid-cols-7">
         {dayData.map((d) => {
           const isToday = isSameDay(d.date, today);
           const inMonth = isSameMonth(d.date, anchor);
@@ -470,17 +521,26 @@ export default function Activities({
             <div
               key={d.date.toISOString()}
               onClick={() => { setAnchor(d.date); setView('week'); }}
-              className={`min-h-[92px] md:min-h-[112px] rounded-2xl p-1.5 md:p-2 flex flex-col gap-1 cursor-pointer transition-colors ${
-                inMonth ? 'bg-white/55 hover:bg-white/80' : 'bg-white/15 opacity-60'
-              } ${isToday ? 'ring-2' : ''}`}
-              style={isToday ? ({ '--tw-ring-color': themeDef.accent } as React.CSSProperties) : undefined}
+              className={`group flex min-h-24 min-w-0 cursor-pointer flex-col gap-1 border-t border-r border-slate-200 px-0.5 py-1 transition-colors nth-[7n]:border-r-0 md:min-h-[120px] md:p-2 ${
+                inMonth ? 'bg-white hover:bg-slate-50' : 'bg-slate-50/85 text-slate-500'
+              }`}
             >
-              <span
-                className={`text-[11px] font-bold w-6 h-6 rounded-lg flex items-center justify-center ${isToday ? 'text-white' : 'text-slate-700'}`}
-                style={isToday ? { background: themeDef.accent } : undefined}
-              >
-                {format(d.date, 'd')}
-              </span>
+              <div className="flex items-center justify-between gap-1 px-0.5">
+                <button
+                  type="button"
+                  onClick={(event) => { event.stopPropagation(); setAnchor(d.date); setView('week'); }}
+                  aria-label={`View week of ${format(d.date, 'EEEE, MMMM d')}`}
+                  aria-current={isToday ? 'date' : undefined}
+                  className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold md:size-8 ${isToday ? 'accent-fill text-white' : 'hover:bg-slate-100'}`}
+                >
+                  {format(d.date, 'd')}
+                </button>
+                <button type="button" onClick={(event) => { event.stopPropagation(); openAdd(d.date); }}
+                  aria-label={`Add event on ${format(d.date, 'EEEE, MMMM d')}`}
+                  className="hidden size-7 place-items-center rounded-full text-slate-500 opacity-0 hover:bg-slate-200 focus-visible:opacity-100 group-hover:opacity-100 md:grid">
+                  <Plus size={14} />
+                </button>
+              </div>
               <div className="space-y-1 min-w-0" onClick={(e) => e.stopPropagation()}>
                 {d.projectItems.map((p) => (used++ < shown ? <ProjectChip key={p.id} item={p} compact /> : null))}
                 {d.allDay.map((a) => (used++ < shown ? <AllDayChip key={a.id} a={a} /> : null))}
@@ -488,14 +548,19 @@ export default function Activities({
                   if (used++ >= shown) return null;
                   const c = categoryOf(t.activity.category);
                   return (
-                    <button key={t.activity.id} onClick={() => setDetail(t.activity)} className={`w-full text-left rounded-xl border px-2 py-1 flex items-center gap-1.5 ${c.card}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${c.dot}`} />
+                    <button key={t.activity.id} onClick={() => setDetail(t.activity)} className="flex w-full items-center gap-1.5 rounded-md border px-1.5 py-1 text-left text-slate-900" style={categoryStyle(c)}>
+                      <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: c.color }} />
                       <span className="text-[10px] font-semibold truncate"><span className="opacity-60 hidden md:inline">{formatMinutes(t.start).replace(':00', '')} </span>{t.activity.name}</span>
                     </button>
                   );
                 })}
               </div>
-              {total > shown && <span className="text-[10px] font-semibold text-slate-500 px-1">+{total - shown} more</span>}
+              {total > shown && (
+                <button type="button" onClick={(event) => { event.stopPropagation(); setAnchor(d.date); setView('week'); }}
+                  className="self-start rounded px-0.5 text-left text-[10px] font-semibold text-slate-600 hover:bg-slate-100 md:px-1">
+                  +{total - shown}<span className="hidden md:inline"> more</span>
+                </button>
+              )}
             </div>
           );
         })}
@@ -508,60 +573,100 @@ export default function Activities({
   return (
     <div className="h-full w-full overflow-y-auto">
       <div className="max-w-7xl mx-auto px-4 md:px-8 py-5 md:py-7 space-y-5 pb-28 md:pb-10">
-        {/* Header */}
-        <header className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl md:text-[30px] font-bold text-slate-900 tracking-tight">Stay up to date, Grace</h1>
-            <div className="flex items-center gap-2 mt-3">
-              <div className="glass flex items-center rounded-xl p-1">
-                <button onClick={() => step(-1)} className="p-1.5 rounded-lg text-slate-500 hover:bg-white hover:text-slate-900" aria-label="Previous">
-                  <ChevronLeft size={15} />
-                </button>
-                <span className="px-2 text-xs font-semibold text-slate-800 min-w-[9.5rem] text-center">{rangeLabel}</span>
-                <button onClick={() => step(1)} className="p-1.5 rounded-lg text-slate-500 hover:bg-white hover:text-slate-900" aria-label="Next">
-                  <ChevronRight size={15} />
-                </button>
-              </div>
-              <button
-                onClick={() => { setAnchor(today); onClearHighlight?.(); }}
-                className="glass px-3 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900"
-              >
-                Today
-              </button>
-            </div>
+        <header className="flex flex-wrap items-center justify-between gap-x-5 gap-y-3">
+          <div className="flex items-center gap-2.5">
+            <span className="grid size-10 place-items-center rounded-xl bg-white text-slate-700 shadow-sm" style={{ color: themeDef.accent }}>
+              <CalendarDays size={20} aria-hidden="true" />
+            </span>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Calendar</h1>
           </div>
-
-          <div className="flex items-center gap-3">
-            <div className="glass flex p-1 rounded-xl">
-              {(['week', 'month'] as ViewMode[]).map((v) => (
-                <button
-                  key={v}
-                  onClick={() => setView(v)}
-                  className={`px-4 py-1.5 rounded-lg text-xs font-semibold capitalize transition-all ${
-                    view === v ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={() => openAdd(isSameMonth(today, anchor) ? today : startOfMonth(anchor))}
-              className="accent-fill flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-white text-sm font-semibold"
-            >
-              <Plus size={16} /> Add event
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setShowCategories(true)}
+              className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              <Palette size={16} /> Categories
             </button>
+          <button onClick={() => openAdd(view === 'week' ? (showsToday ? today : anchor) : (isSameMonth(today, anchor) ? today : startOfMonth(anchor)))}
+            className="accent-fill flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold text-white">
+            <Plus size={16} /> Add event
+          </button>
           </div>
         </header>
 
-        {legend}
+        <section aria-labelledby="sync-accounts-title" className="space-y-2">
+          <h2 id="sync-accounts-title" className="text-sm font-semibold text-slate-900">Sync accounts</h2>
+          <div className="flex flex-wrap items-start gap-2">
+            {CALENDAR_SLOTS.map((slot) => {
+              const { provider, email } = CALENDAR_ACCOUNTS[slot];
+              return (
+              <div key={slot} className="min-w-0">
+                <button type="button" onClick={() => handleCalendarSync(slot)}
+                  disabled={syncing !== null || !calendarConfigured(slot)}
+                  title={!calendarConfigured(slot) ? 'Calendar provider setup required' : undefined}
+                  className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                  <RefreshCw size={13} className={syncing === slot ? 'animate-spin' : undefined} />
+                  <span className="text-left">
+                    <span className="block">{email}</span>
+                    <span className="block font-normal text-slate-500">{provider}</span>
+                  </span>
+                </button>
+              </div>
+              );
+            })}
+          </div>
+          {syncNotice && <p role="status" className="w-full text-sm text-slate-600">{syncNotice}</p>}
+          {CALENDAR_SLOTS.some((slot) => !calendarConfigured(slot)) && (
+            <p className="w-full text-xs text-slate-500">Calendar sync requires provider setup.</p>
+          )}
+        </section>
 
-        {view === 'month' ? monthGrid : timeGrid}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 shadow-sm md:px-4">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <button onClick={() => { setAnchor(today); onClearHighlight?.(); }}
+                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                Today
+              </button>
+              <div className="flex">
+                <button onClick={() => step(-1)} className="rounded-full p-1.5 text-slate-600 hover:bg-slate-100" aria-label={`Previous ${view}`}>
+                  <ChevronLeft size={18} />
+                </button>
+                <button onClick={() => step(1)} className="rounded-full p-1.5 text-slate-600 hover:bg-slate-100" aria-label={`Next ${view}`}>
+                  <ChevronRight size={18} />
+                </button>
+              </div>
+              <h2 aria-live="polite" className="text-sm font-semibold text-slate-900 md:text-lg">{rangeLabel}</h2>
+            </div>
+            <div className="flex rounded-lg bg-slate-100 p-0.5" aria-label="Calendar view">
+              {(['month', 'week'] as const).map((option) => (
+                <button key={option} onClick={() => setView(option)} aria-pressed={view === option}
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-semibold capitalize md:px-3.5 ${
+                    view === option ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}>
+                  {option}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {legend}
+
+          {view === 'month' ? monthGrid : timeGrid}
+        </div>
 
         {view === 'week' && (
           <p className="text-[11px] text-slate-400">Tip: double-click an empty slot to add an event at that time, or click a day header to add one that day. Click a project item to open Projects.</p>
         )}
       </div>
+
+      {showCategories && (
+        <CalendarCategories categories={categories} accent={themeDef.accent}
+          onSave={(category) => {
+            onUpdateCategories(customCategories.some(({ id }) => id === category.id)
+              ? customCategories.map((item) => item.id === category.id ? category : item)
+              : [...customCategories, category]);
+          }}
+          onClose={() => setShowCategories(false)} />
+      )}
 
       {/* Event details */}
       <AnimatePresence>
@@ -576,8 +681,8 @@ export default function Activities({
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <span className={`inline-flex items-center gap-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${detailCategory.card}`}>
-                    <span className={`w-1.5 h-1.5 rounded-full ${detailCategory.dot}`} />
+                  <span className="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold text-slate-900" style={categoryStyle(detailCategory)}>
+                    <span className="size-1.5 rounded-full" style={{ backgroundColor: detailCategory.color }} />
                     {detailCategory.label}
                   </span>
                   <h3 className="text-lg font-semibold text-slate-900 mt-2">{detail.name}</h3>
@@ -590,13 +695,28 @@ export default function Activities({
                 <p className="flex items-center gap-2"><CalendarDays size={15} className="text-slate-400" /> {format(parseISO(detail.date), 'EEEE, MMMM d, yyyy')}</p>
                 <p className="flex items-center gap-2"><Clock size={15} className="text-slate-400" /> {detail.time}</p>
               </div>
+              {!importedDetail && detail.category !== 'cancel' && (
+                <label className="mt-4 flex items-center gap-3 text-sm text-slate-600">
+                  Category
+                  <select value={detailCategory.id} className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                    onChange={(event) => {
+                      const category = event.target.value;
+                      setDetail({ ...detail, category });
+                      onUpdate(activities.map((activity) => activity.id === detail.id ? { ...activity, category } : activity));
+                    }}>
+                    {eventCategories.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                  </select>
+                </label>
+              )}
               <div className="flex justify-between gap-2 mt-6">
-                <button
-                  onClick={() => handleDelete(detail.id)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-1.5"
-                >
-                  <Trash2 size={14} /> Delete
-                </button>
+                {importedDetail ? (
+                  <span className="self-center text-xs text-slate-500">Synced event</span>
+                ) : (
+                  <button onClick={() => handleDelete(detail.id)}
+                    className="flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50">
+                    <Trash2 size={14} /> Delete
+                  </button>
+                )}
                 <button
                   onClick={() => { setAnchor(startOfDay(parseISO(detail.date))); setView('week'); setDetail(null); }}
                   className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 bg-white/80 hover:bg-white flex items-center gap-1.5"
@@ -674,16 +794,18 @@ export default function Activities({
               <div>
                 <label className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Category</label>
                 <div className="flex flex-wrap gap-1.5">
-                  {CATEGORIES.map((c) => (
+                  {eventCategories.map((c) => (
                     <button
                       key={c.id}
                       type="button"
                       onClick={() => setForm({ ...form, category: c.id })}
-                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold transition-all ${c.card} ${
+                      aria-pressed={form.category === c.id}
+                      style={categoryStyle(c)}
+                      className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold text-slate-900 transition-all ${
                         form.category === c.id ? 'ring-2 ring-slate-900/70' : 'opacity-75 hover:opacity-100'
                       }`}
                     >
-                      <span className={`w-1.5 h-1.5 rounded-full ${c.dot}`} />
+                      <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: c.color }} />
                       {c.label}
                     </button>
                   ))}

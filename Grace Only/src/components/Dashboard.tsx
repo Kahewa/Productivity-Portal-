@@ -34,7 +34,7 @@ import { buildHealthReport, HealthStatus } from '../utils/accountability';
 import { projectProgress, projectHealth, nearestDeadline, getUrgency, dueLabel, URGENCY_META, STATUS_META } from '../utils/projects';
 import { THEMES } from '../theme';
 
-export type PageId = 'dashboard' | 'planner' | 'projects' | 'calendar' | 'period' | 'report' | 'bank' | 'notes';
+export type PageId = 'dashboard' | 'planner' | 'projects' | 'calendar' | 'period' | 'report' | 'bank' | 'notes' | 'billing';
 
 const DAYS: DayOfWeek[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -157,24 +157,31 @@ function DonutRing({ percent, accent }: { percent: number; accent: string }) {
   );
 }
 
-interface ChartSeries {
+export interface ChartSeries {
   key: string;
   label: string; // singular-plural noun for the tooltip, e.g. 'tasks'
   values: number[];
   color: string;
 }
 
-function ComparisonChart({ series, todayIndex }: { series: ChartSeries[]; todayIndex: number }) {
+export function ComparisonChart({
+  series, todayIndex, labels = DAYS, labelEvery = 1,
+}: {
+  series: ChartSeries[];
+  todayIndex: number; // -1 when the highlighted point isn't in view
+  labels?: readonly string[];
+  labelEvery?: number; // show every nth x-axis label (dense month views)
+}) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const [hovered, setHovered] = useState<number | null>(null);
-  const active = hovered ?? todayIndex;
+  const active = hovered ?? (todayIndex >= 0 ? todayIndex : labels.length - 1);
 
   const height = 220;
   const pad = { l: 28, r: 16, t: 40, b: 28 };
   const innerW = Math.max(0, width - pad.l - pad.r);
   const innerH = height - pad.t - pad.b;
   const maxVal = Math.max(2, ...series.flatMap((s) => s.values));
-  const step = innerW / (DAYS.length - 1);
+  const step = innerW / Math.max(1, labels.length - 1);
 
   const x = (i: number) => pad.l + i * step;
   const y = (v: number) => pad.t + innerH - (v / maxVal) * innerH;
@@ -206,9 +213,9 @@ function ComparisonChart({ series, todayIndex }: { series: ChartSeries[]; todayI
             );
           })}
 
-          {DAYS.map((d, i) => (
+          {labels.map((d, i) => (i % labelEvery !== 0 && i !== labels.length - 1) ? null : (
             <text
-              key={d}
+              key={`${d}-${i}`}
               x={x(i)} y={height - 6}
               textAnchor="middle"
               className={`text-[10px] ${i === todayIndex ? 'fill-slate-900 font-semibold' : 'fill-slate-400'}`}
@@ -218,9 +225,9 @@ function ComparisonChart({ series, todayIndex }: { series: ChartSeries[]; todayI
           ))}
 
           {/* hit targets wider than the marks */}
-          {DAYS.map((d, i) => (
+          {labels.map((d, i) => (
             <rect
-              key={`hit-${d}`}
+              key={`hit-${i}`}
               x={x(i) - step / 2} y={0} width={step} height={height}
               fill="transparent"
               onMouseEnter={() => setHovered(i)}
@@ -235,7 +242,7 @@ function ComparisonChart({ series, todayIndex }: { series: ChartSeries[]; todayI
           className="absolute pointer-events-none -translate-x-1/2 px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-lg"
           style={{ left: Math.min(Math.max(x(active), 110), width - 110), top: 0 }}
         >
-          {DAYS[active]}
+          {labels[active]}
           {series.map((s) => ` · ${s.values[active]} ${s.label}`).join('')}
         </div>
       )}

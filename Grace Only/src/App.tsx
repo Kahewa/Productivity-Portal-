@@ -20,7 +20,8 @@ import {
   FolderKanban,
   BarChart3,
   Library,
-  NotebookPen
+  NotebookPen,
+  Wallet
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import TaskTracker from './components/TaskTracker';
@@ -33,6 +34,7 @@ import Dashboard, { SyncBadge, PageId } from './components/Dashboard';
 import Report from './components/Report';
 import DataBank from './components/DataBank';
 import MeetingNotes from './components/MeetingNotes';
+import Billing from './components/Billing';
 import { snapshotWeek } from './utils/report';
 import BrainCustomizerModal from './components/BrainCustomizerModal';
 import { getBrainConfig, applyRemoteBrainConfig } from './services/brainConfigStorage';
@@ -122,12 +124,13 @@ const INITIAL_ACTIVITIES: Activity[] = [
 
 const NAV_ITEMS: { id: PageId; label: string; short: string; icon: typeof LayoutDashboard }[] = [
   { id: 'dashboard', label: 'Dashboard', short: 'Home', icon: LayoutDashboard },
+  { id: 'calendar', label: 'Calendar', short: 'Calendar', icon: CalendarIcon },
   { id: 'planner', label: 'Habits & Schedule', short: 'Habits', icon: CheckSquare },
   { id: 'projects', label: 'Projects', short: 'Projects', icon: FolderKanban },
-  { id: 'calendar', label: 'Events', short: 'Events', icon: CalendarIcon },
   { id: 'period', label: 'Cycle Tracker', short: 'Cycle', icon: Droplets },
   { id: 'bank', label: 'Data Bank', short: 'Bank', icon: Library },
   { id: 'notes', label: 'Meeting Notes', short: 'Notes', icon: NotebookPen },
+  { id: 'billing', label: 'Billing', short: 'Bills', icon: Wallet },
   { id: 'report', label: 'Reports', short: 'Report', icon: BarChart3 }
 ];
 
@@ -301,10 +304,13 @@ export function App() {
             links: remote.userData.links ?? userData.links,
             history: remote.userData.history ?? userData.history,
             notes: remote.userData.notes ?? userData.notes,
+            bills: remote.userData.bills ?? userData.bills,
+            savingsGoals: remote.userData.savingsGoals ?? userData.savingsGoals,
+            calendarCategories: remote.userData.calendarCategories ?? userData.calendarCategories,
           };
           setUserData(merged);
           localStorage.setItem('grace_tracker_data', JSON.stringify(merged));
-          if ((!remote.userData.links && userData.links?.length) || (!remote.userData.history && userData.history?.length) || (!remote.userData.notes && userData.notes?.length)) {
+          if ((!remote.userData.links && userData.links?.length) || (!remote.userData.history && userData.history?.length) || (!remote.userData.notes && userData.notes?.length) || (!remote.userData.bills && userData.bills?.length) || (!remote.userData.savingsGoals && userData.savingsGoals?.length) || (!remote.userData.calendarCategories && userData.calendarCategories?.length)) {
             saveUserDataToFirebase(merged).catch(() => {});
           }
         } else {
@@ -585,6 +591,8 @@ export function App() {
                 <Activities
                   activities={activities}
                   onUpdate={handleUpdateActivities}
+                  customCategories={userData.calendarCategories ?? []}
+                  onUpdateCategories={(calendarCategories) => handleUpdateUserData({ ...userData, calendarCategories })}
                   highlightDate={highlightDate}
                   onClearHighlight={() => setHighlightDate(null)}
                   theme={theme}
@@ -645,6 +653,18 @@ export function App() {
                 className="absolute inset-x-0 top-0 bottom-[68px] md:bottom-0"
               >
                 <MeetingNotes data={userData} onUpdate={handleUpdateUserData} />
+              </motion.div>
+            )}
+            {activePage === 'billing' && (
+              <motion.div
+                key="billing"
+                initial={{ opacity: 0, scale: 0.99 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 1.01 }}
+                transition={{ duration: 0.15 }}
+                className="absolute inset-x-0 top-0 bottom-[68px] md:bottom-0"
+              >
+                <Billing data={userData} onUpdate={handleUpdateUserData} theme={theme} activities={activities} onUpdateActivities={handleUpdateActivities} />
               </motion.div>
             )}
           </AnimatePresence>
